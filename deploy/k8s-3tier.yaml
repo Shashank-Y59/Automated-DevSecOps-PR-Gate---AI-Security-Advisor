@@ -29,8 +29,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: backend
-          image: ghcr.io/shashank-y59/three-tier-backend@sha256:0000000000000000000000000000000000000000000000000000000000000001
-          imagePullPolicy: Always
+          image: ghcr.io/shashank-y59/three-tier-backend:1.0.0
+          imagePullPolicy: IfNotPresent
           env:
             - name: DB_HOST
               value: "postgres-service"
@@ -109,8 +109,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: frontend
-          image: ghcr.io/shashank-y59/three-tier-frontend@sha256:0000000000000000000000000000000000000000000000000000000000000002
-          imagePullPolicy: Always
+          image: ghcr.io/shashank-y59/three-tier-frontend:1.0.0
+          imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080
           securityContext:
