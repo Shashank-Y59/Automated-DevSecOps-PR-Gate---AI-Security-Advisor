@@ -17,8 +17,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Remove any residual setuptools metadata in base Python site-packages
-RUN rm -rf /usr/local/lib/python3.*/site-packages/setuptools* /usr/local/lib/python3.*/site-packages/wheel*
+# Upgrade global setuptools to >=78.1.1 and remove residual build metadata
+RUN pip install --no-cache-dir --upgrade pip "setuptools>=78.1.1" && \
+    pip uninstall -y setuptools wheel && \
+    find /usr -name "*setuptools*" -o -name "*wheel*" | xargs rm -rf
 
 COPY --from=builder /opt/venv /opt/venv
 

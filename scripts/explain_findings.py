@@ -164,13 +164,15 @@ def explain_with_gemini(results):
         "Content-Type": "application/json",
         "x-goog-api-key": api_key,
     }
+
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
             "temperature": 0.2,
             "maxOutputTokens": 2048,
-            "thinkingConfig": {"thinkingBudget": 0},
+            
         },
+      
     }
 
     try:
