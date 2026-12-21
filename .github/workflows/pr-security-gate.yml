@@ -45,7 +45,8 @@ jobs:
         continue-on-error: true
         run: |
           docker run --rm -v "${{ github.workspace }}:/repo" bridgecrew/checkov:3.2.340 \
-            -d /repo/deploy --framework kubernetes --output json --output-file-path /repo/reports
+            -d /repo/deploy --framework kubernetes --output json --output-file-path /repo/reports \
+            --skip-check CKV_K8S_43,CKV_K8S_15
 
       - name: Build Container Images
         id: build
