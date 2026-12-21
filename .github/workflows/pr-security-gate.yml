@@ -37,7 +37,7 @@ jobs:
         id: trivy_config
         continue-on-error: true
         run: |
-          docker run --rm -v "${{ github.workspace }}:/repo" aquasec/trivy:0.58.1 \
+          docker run --rm -v "${{ github.workspace }}:/repo" aquasec/trivy:0.77.0 \
             config /repo --severity HIGH,CRITICAL --exit-code 1 --format json --output /repo/reports/trivy-config.json
 
       - name: 2b. Kubernetes Policy Scan (Checkov)
@@ -58,28 +58,19 @@ jobs:
         id: trivy_backend
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         continue-on-error: true
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
-        with:
-          image-ref: backend:pr
-          format: json
-          output: reports/trivy-backend.json
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "${{ github.workspace }}:/repo" \
+            aquasec/trivy:0.77.0 image backend:pr \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --format json --output /repo/reports/trivy-backend.json
 
       - name: 3b. Trivy Frontend Image Scan
         id: trivy_frontend
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         continue-on-error: true
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
-        with:
-          image-ref: frontend:pr
-          format: json
-          output: reports/trivy-frontend.json
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
-
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "${{ github.workspace }}:/repo" \
+            aquasec/trivy:0.77.0 image frontend:pr \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --format json --output /repo/reports/trivy-frontend.json
 
       - name: 4. AI Security Advisor (Explains Failures on PR)
         if: always()
