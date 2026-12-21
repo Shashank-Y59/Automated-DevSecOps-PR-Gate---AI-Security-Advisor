@@ -58,7 +58,7 @@ jobs:
         id: trivy_backend
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         continue-on-error: true
-        uses: aquasecurity/trivy-action@ed142fd0073e97e23eac54620cfb913e5ce36c25 # v0.30.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
           image-ref: backend:pr
           format: json
@@ -71,7 +71,7 @@ jobs:
         id: trivy_frontend
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         continue-on-error: true
-        uses: aquasecurity/trivy-action@ed142fd0073e97e23eac54620cfb913e5ce36c25 # v0.30.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
           image-ref: frontend:pr
           format: json
@@ -79,6 +79,7 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'
+
 
       - name: 4. AI Security Advisor (Explains Failures on PR)
         if: always()
