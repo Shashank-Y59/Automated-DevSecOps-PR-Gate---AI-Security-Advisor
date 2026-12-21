@@ -154,9 +154,11 @@ def explain_with_gemini(results):
         f"{json.dumps(snippets, indent=2)}\n\n"
         "Provide a concise Markdown remediation guide:\n"
         "1. Briefly explain why each issue is risky (1-2 sentences each).\n"
-        "2. Provide exact, copy-pasteable fixes for the files shown.\n"
+        "2. Provide concise, copy-pasteable fix snippets (only the changed lines, not entire files).\n"
         "Do not guess secrets or invent file paths."
     )
+
+    
 
     host = "generativelanguage" + ".googleapis.com"
     url = f"https://{host}/v1beta/models/{MODEL}:generateContent"
@@ -169,8 +171,8 @@ def explain_with_gemini(results):
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
             "temperature": 0.2,
-            "maxOutputTokens": 2048,
-            
+            "maxOutputTokens": 4096,
+
         },
       
     }
