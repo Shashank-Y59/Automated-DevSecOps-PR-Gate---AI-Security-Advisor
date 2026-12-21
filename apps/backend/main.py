@@ -38,9 +38,19 @@ def get_db_connection():
     )
 
 
+@app.get("/live")
+def live():
+    # Liveness: is the process up? Does not touch the database.
+    return {"status": "alive"}
+
+
 @app.get("/health")
 def health_check():
-    REQUEST_COUNT.labels(method="GET", endpoint="/health", status="200").inc()
+    # Readiness: can this pod reach the database?
+    try:
+        get_db_connection().close()
+    except psycopg2.Error:
+        raise HTTPException(status_code=503, detail="Database unavailable")
     return {"status": "healthy"}
 
 
@@ -64,7 +74,7 @@ def list_orders():
         raise HTTPException(status_code=500, detail="Database query failed")
 
 
-@app.get("/chaos/error")
+@app.post("/chaos/error")
 def trigger_chaos_error():
     if not ENABLE_CHAOS:
         raise HTTPException(status_code=404, detail="Not found")
