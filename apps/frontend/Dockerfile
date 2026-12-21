@@ -1,4 +1,7 @@
-FROM nginxinc/nginx-unprivileged:1.27-alpine
+FROM nginxinc/nginx-unprivileged:alpine
+
+USER root
+RUN apk update && apk upgrade --no-cache && rm -rf /var/cache/apk/*
 
 COPY --chown=101:101 nginx.conf /etc/nginx/conf.d/default.conf
 COPY --chown=101:101 index.html /usr/share/nginx/html/index.html

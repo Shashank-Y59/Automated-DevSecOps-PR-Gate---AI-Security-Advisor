@@ -100,26 +100,34 @@ def get_safe_snippets(results):
     """Extract code context around non-secret findings, strictly skipping files flagged by Gitleaks."""
     secret_files = {f["file"] for f in results.get("Gitleaks", ("", []))[1]}
     snippets = {}
-    for name, (_, findings) in results.items():
-        if name == "Gitleaks":
+
+    def add_file(rel_path, line_no=None):
+        if not rel_path or rel_path in secret_files or rel_path in snippets:
+            return
+        target = Path(rel_path)
+        if target.is_file():
+            try:
+                file_lines = target.read_text(encoding="utf-8", errors="ignore").splitlines()
+                if line_no and isinstance(line_no, int):
+                    start = max(0, line_no - 6)
+                    end = min(len(file_lines), line_no + 6)
+                    snippets[rel_path] = "\n".join(f"{idx+1}: {file_lines[idx]}" for idx in range(start, end))
+                else:
+                    snippets[rel_path] = "\n".join(f"{idx+1}: {file_lines[idx]}" for idx in range(min(50, len(file_lines))))
+            except OSError:
+                pass
+
+    for name, (status, findings) in results.items():
+        if name == "Gitleaks" or status != "failed":
             continue
+        if name == "Backend image":
+            add_file("apps/backend/Dockerfile")
+            add_file("apps/backend/requirements.txt")
+        elif name == "Frontend image":
+            add_file("apps/frontend/Dockerfile")
         for f in findings[:MAX_PER_SCAN]:
-            rel_path = f.get("file")
-            line_no = f.get("line")
-            if not rel_path or rel_path in secret_files or rel_path in snippets:
-                continue
-            target = Path(rel_path)
-            if target.is_file():
-                try:
-                    file_lines = target.read_text(encoding="utf-8", errors="ignore").splitlines()
-                    if line_no and isinstance(line_no, int):
-                        start = max(0, line_no - 6)
-                        end = min(len(file_lines), line_no + 6)
-                        snippets[rel_path] = "\n".join(f"{idx+1}: {file_lines[idx]}" for idx in range(start, end))
-                    else:
-                        snippets[rel_path] = "\n".join(f"{idx+1}: {file_lines[idx]}" for idx in range(min(40, len(file_lines))))
-                except OSError:
-                    continue
+            add_file(f.get("file"), f.get("line"))
+
     return snippets
 
 
@@ -146,9 +154,11 @@ def explain_with_gemini(results):
         f"{json.dumps(snippets, indent=2)}\n\n"
         "Provide a concise Markdown remediation guide:\n"
         "1. Briefly explain why each issue is risky (1-2 sentences each).\n"
-        "2. Provide exact, copy-pasteable fixes for the files shown.\n"
+        "2. Provide concise, copy-pasteable fix snippets (only the changed lines, not entire files).\n"
         "Do not guess secrets or invent file paths."
     )
+
+    
 
     host = "generativelanguage" + ".googleapis.com"
     url = f"https://{host}/v1beta/models/{MODEL}:generateContent"
@@ -156,9 +166,15 @@ def explain_with_gemini(results):
         "Content-Type": "application/json",
         "x-goog-api-key": api_key,
     }
+
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2},
+        "generationConfig": {
+            "temperature": 0.2,
+            "maxOutputTokens": 4096,
+
+        },
+      
     }
 
     try:

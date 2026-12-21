@@ -29,7 +29,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: backend
-          image: ghcr.io/shashank-y59/three-tier-backend:1.0.0
+          image: ghcr.io/shashank-y59/three-tier-backend@sha256:0000000000000000000000000000000000000000000000000000000000000001
           imagePullPolicy: Always
           env:
             - name: DB_HOST
@@ -109,7 +109,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: frontend
-          image: ghcr.io/shashank-y59/three-tier-frontend:1.0.0
+          image: ghcr.io/shashank-y59/three-tier-frontend@sha256:0000000000000000000000000000000000000000000000000000000000000002
           imagePullPolicy: Always
           ports:
             - containerPort: 8080
@@ -152,3 +152,57 @@ spec:
           emptyDir: {}
         - name: nginx-run
           emptyDir: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backend-network-policy
+  namespace: three-tier-app
+spec:
+  podSelector:
+    matchLabels:
+      app: backend
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: frontend
+      ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-network-policy
+  namespace: three-tier-app
+spec:
+  podSelector:
+    matchLabels:
+      app: frontend
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: backend
+      ports:
+        - protocol: TCP
+          port: 8000
