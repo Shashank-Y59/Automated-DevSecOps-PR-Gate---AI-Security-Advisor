@@ -42,7 +42,7 @@ spec:
             - name: ENV
               value: "production"
             - name: ENABLE_CHAOS
-              value: "true"
+              value: "false"
           ports:
             - containerPort: 8000
           securityContext:
@@ -150,10 +150,17 @@ spec:
           volumeMounts:
             - name: tmp-dir
               mountPath: /tmp
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /var/run
       volumes:
         - name: tmp-dir
           emptyDir: {}
-
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -220,7 +227,6 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
-
     - to:
         - namespaceSelector:
             matchLabels:
@@ -276,6 +282,10 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile:
+              type: RuntimeDefault
             capabilities:
               drop:
                 - ALL
