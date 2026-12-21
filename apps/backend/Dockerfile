@@ -9,7 +9,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip "setuptools>=78.1.1" && \
     pip install --no-cache-dir -r requirements.txt && \
     pip uninstall -y setuptools wheel && \
-    find /usr /root -iname "*setuptools*" -exec rm -rf {} + 2>/dev/null || true
+    rm -rf /usr/local/lib/python3.*/ensurepip /usr/local/lib/python3.*/site-packages/setuptools* /usr/local/lib/python3.*/site-packages/wheel*
 
 RUN groupadd -g 10001 appgroup && \
     useradd -u 10001 -g appgroup -s /sbin/nologin -M appuser
