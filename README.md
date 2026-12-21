@@ -1,14 +1,14 @@
 # Automated DevSecOps PR Gate & AI Security Advisor
 
-A hardened three-tier application consisting of an Nginx frontend, a FastAPI backend, and PostgreSQL. The repository includes Kubernetes manifests and a GitHub Actions pull request security gate that combines Gitleaks, Trivy, Checkov, and a Gemini-powered remediation advisor.
+A hardened three-tier application built with Nginx, FastAPI, and PostgreSQL. The project also contains Kubernetes deployment assets and a GitHub Actions pull request gate that uses Gitleaks, Trivy, Checkov, and an optional Gemini remediation advisor.
 
 ## Table of Contents
 
 - [Architecture](#architecture)
 - [Features](#features)
-- [Backend API](#backend-api)
-- [Build the Container Images](#build-the-container-images)
-- [Run Local Security Scans](#run-local-security-scans)
+- [API](#api)
+- [Build the Images](#build-the-images)
+- [Run Security Scans](#run-security-scans)
 - [Deploy to Kubernetes](#deploy-to-kubernetes)
 - [Pull Request Security Gate](#pull-request-security-gate)
 - [Repository Layout](#repository-layout)
@@ -17,93 +17,95 @@ A hardened three-tier application consisting of an Nginx frontend, a FastAPI bac
 
 ```text
 Browser
-  |
-  | HTTP
-  v
-Nginx frontend (:8080)
-  | /api/*
-  v
-FastAPI backend (:8000)
-  | SQL
-  v
-PostgreSQL
+   |
+   | HTTP :8080
+   v
+Nginx frontend
+   |
+   | /api/* -> http://backend-service:8000
+   v
+FastAPI backend
+   |
+   | PostgreSQL protocol :5432
+   v
+PostgreSQL StatefulSet
 ```
 
 | Component | Technology | Purpose |
 |---|---|---|
-| Frontend | Nginx unprivileged image | Serves the order portal and proxies `/api/*` to the backend |
-| Backend | Python 3.12, FastAPI, Uvicorn | Exposes health, metrics, orders, and optional chaos endpoints |
-| Database | PostgreSQL 16 on a StatefulSet | Stores order records initialized through a `db-init` ConfigMap |
-| IaC | Kubernetes manifest | Provides deployments, services, network policies, storage, and hardened pod settings |
-| Security gate | GitHub Actions | Blocks pull requests after secret, IaC, and image scan failures |
+| Frontend | Nginx unprivileged image | Serves the order portal and proxies `/api/*` requests |
+| Backend | Python 3.12, FastAPI, Uvicorn | Provides health, metrics, order, and chaos endpoints |
+| Database | PostgreSQL 16 | Stores orders through a persistent `1Gi` volume |
+| Kubernetes | Deployments, StatefulSet, Services, NetworkPolicies | Runs and isolates the application |
+| Security gate | GitHub Actions | Blocks pull requests with secret, IaC, build, or image findings |
 
 ## Features
 
-- Order API backed by PostgreSQL
-- Prometheus-compatible metrics at `/metrics`
-- Health check at `/health`
-- Production-mode Swagger, ReDoc, and OpenAPI documentation disabled
-- Environment-gated simulated failure at `/chaos/error`
-- Security headers for the frontend
-- Non-root containers and read-only container filesystems
+- PostgreSQL-backed order API
+- Prometheus metrics at `/metrics`
+- Separate process liveness and database readiness checks
+- Swagger, ReDoc, and OpenAPI disabled when `ENV=production`
+- Optional chaos endpoint controlled by `ENABLE_CHAOS`
+- Security headers and hidden Nginx server version
+- Non-root containers with read-only root filesystems
 - Dropped Linux capabilities and RuntimeDefault seccomp profiles
-- NetworkPolicies restricted by pod labels
-- Persistent PostgreSQL storage through a `1Gi` volume claim
-- Pull request findings posted to GitHub step summaries and PR comments
+- NetworkPolicies for frontend, backend, and PostgreSQL traffic
+- Persistent PostgreSQL storage
+- Pull request comments and GitHub Actions step summaries
 
-## Backend API
+## API
 
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/health` | Returns backend health status |
-| `GET` | `/metrics` | Returns Prometheus metrics |
-| `GET` | `/orders` | Lists orders from PostgreSQL |
-| `GET` | `/chaos/error` | Returns a simulated 500 error when `ENABLE_CHAOS=true` |
+| Method | Application path | Frontend path | Description |
+|---|---|---|---|
+| `GET` | `/live` | - | Verifies that the backend process is running |
+| `GET` | `/health` | - | Verifies the PostgreSQL connection |
+| `GET` | `/metrics` | - | Returns Prometheus metrics |
+| `GET` | `/orders` | `/api/orders` | Lists orders in the database |
+| `POST` | `/chaos/error` | `/api/chaos/error` | Returns `500` only when `ENABLE_CHAOS=true` |
 
-With the frontend proxy in place, the browser uses `/api/orders` for the orders endpoint.
+The backend reads the PostgreSQL password from `/etc/secrets/db/password` when the secret is mounted and falls back to `DB_PASSWORD`.
 
 ## Prerequisites
 
 - Docker
-- PowerShell (Windows) or Bash (Linux/macOS)
-- Kubernetes CLI and cluster access for deployment
-- PostgreSQL, or a Kubernetes database deployment, for full application data
-- Trivy CLI for separate local image scanning
-- A Gemini API key only for automated AI remediation comments
+- PowerShell on Windows or Bash on Linux/macOS
+- `kubectl` and access to a Kubernetes cluster
+- Trivy CLI for optional standalone image scans
+- A Gemini API key only if AI remediation comments are enabled
 
-## Build the Container Images
+## Build the Images
 
-Run these commands from the repository root:
+Run from the repository root:
 
 ```powershell
 docker build --pull -t backend:local apps/backend
 docker build --pull -t frontend:local apps/frontend
 ```
 
-Both images run with a non-root user. The backend listens on port `8000`; the frontend listens on port `8080`.
+The backend listens on port `8000` and runs as UID `10001`. The frontend image declares UID `101`, while the Kubernetes pod security context runs it as UID `10001`.
 
-## Run Local Security Scans
+## Run Security Scans
 
-Windows PowerShell:
+### Windows
 
 ```powershell
 .\scripts\run_local_scans.ps1
 ```
 
-Linux or macOS:
+### Linux or macOS
 
 ```bash
 chmod +x scripts/run_local_scans.sh
 ./scripts/run_local_scans.sh
 ```
 
-The scripts generate reports in `reports/`:
+The scripts generate these reports under `reports/`:
 
-- `gitleaks.json` - detected secrets
-- `trivy-config.json` - high and critical IaC findings
-- `results_json.json` - Checkov Kubernetes findings
+- `gitleaks.json`: secret scan findings
+- `trivy-config.json`: high and critical IaC findings
+- `results_json.json`: Checkov Kubernetes findings
 
-The local scripts do not build or scan container images. With the Trivy CLI installed, build the images above and scan them separately:
+The local scripts do not build or scan the container images. After building both images, scan them with Trivy:
 
 ```bash
 trivy image --severity HIGH,CRITICAL --ignore-unfixed backend:local
@@ -112,9 +114,9 @@ trivy image --severity HIGH,CRITICAL --ignore-unfixed frontend:local
 
 ## Deploy to Kubernetes
 
-`deploy/k8s-3tier.yaml` contains the complete application namespace, frontend and backend deployments, PostgreSQL StatefulSet, Services, and NetworkPolicies.
+The manifest deploys the namespace, frontend and backend Deployments, PostgreSQL StatefulSet, Services, and NetworkPolicies.
 
-Before applying the manifest, create the database credentials secret and the `db-init` ConfigMap:
+Create the required database secret and initialization ConfigMap first:
 
 ```bash
 kubectl create namespace three-tier-app
@@ -128,18 +130,32 @@ kubectl create configmap db-init \
   --from-file=init.sql=apps/database/init.sql
 
 kubectl apply -f deploy/k8s-3tier.yaml
-kubectl -n three-tier-app get pods
+kubectl -n three-tier-app get pods,svc
 ```
 
-The manifest deploys:
+The database initialization script runs when PostgreSQL initializes a new data volume.
 
-- Two frontend replicas and two backend replicas
-- One PostgreSQL replica with persistent storage
-- `frontend-service`, `backend-service`, and `postgres-service`
-- Pod-level ingress and egress restrictions
-- A backend database password mounted from `db-credentials`
+### Resource Summary
 
-The database initialization script is mounted at `/docker-entrypoint-initdb.d` and runs when the PostgreSQL data volume is first initialized.
+- Two frontend replicas
+- Two backend replicas
+- One PostgreSQL replica
+- Frontend Service on port `8080`
+- Backend Service on port `8000`
+- PostgreSQL Service on port `5432`
+- `1Gi` persistent storage for PostgreSQL
+
+The Kubernetes manifest currently uses the backend and frontend images published under `ghcr.io/shashank-y59`. The backend chaos endpoint is disabled in the manifest.
+
+### Verification
+
+Forward the frontend Service and open it locally:
+
+```bash
+kubectl -n three-tier-app port-forward service/frontend-service 8080:8080
+```
+
+Then visit `http://localhost:8080`.
 
 ## Pull Request Security Gate
 
@@ -148,29 +164,53 @@ Pull requests targeting `main` or `master` trigger `.github/workflows/pr-securit
 The workflow:
 
 1. Scans repository secrets with Gitleaks.
-2. Scans repository IaC with Trivy configuration checks.
-3. Scans `deploy/` Kubernetes resources with Checkov.
-4. Builds the backend and frontend images.
-5. Scans both images for high and critical vulnerabilities, excluding unfixed findings.
-6. Posts or updates one DevSecOps security report comment on the pull request.
+2. Scans repository configuration with Trivy.
+3. Scans the Kubernetes manifest with Checkov.
+4. Builds backend and frontend images.
+5. Scans both images for high and critical vulnerabilities.
+6. Ignores unfixed vulnerabilities in image scans.
+7. Posts or updates a DevSecOps report on the pull request.
+8. Blocks the pull request when a required deterministic check fails.
 
-The job blocks pull requests when Gitleaks, Trivy configuration, Checkov, image builds, or image scans return failures. The workflow skips Checkov checks `CKV_K8S_43` and `CKV_K8S_15`. Scanner findings are written to the GitHub Actions step summary and included in the pull request report.
+Checkov skips `CKV_K8S_43` and `CKV_K8S_15`. Trivy and Gitleaks reports are written to `reports/` during the workflow.
 
 ### Gemini Remediation Advisor
 
-To enable AI-generated remediation guidance, add a GitHub Actions repository secret named `GEMINI_API_KEY`.
+Add `GEMINI_API_KEY` as a repository secret to enable AI-generated remediation guidance.
 
-- The advisor runs only when findings exist.
-- Fork pull requests do not receive comments or API-based AI analysis.
-- Secret findings and source files containing detected secrets are excluded from AI snippets.
-- Scanner decisions remain deterministic and are not overridden by the AI response.
+- Advisor output is attempted only when findings exist.
+- Fork pull requests do not receive AI analysis or PR comments.
+- Detected secret files and raw secret values are excluded from AI context.
+- Scanner results remain authoritative; AI advice does not override the gate.
+
+### Example Pull Request Security Report
+
+When a scan fails, for example after a test `.env` file containing an API key is committed, the `github-actions` bot posts a structured status table and finding breakdown directly on the pull request.
+
+> ❌ **Security gate: not passed**
+>
+> | Scan | Result | Findings |
+> |---|---|---|
+> | Gitleaks | failed | 1 |
+> | Trivy config | passed | 0 |
+> | Checkov | passed | 0 |
+> | Backend image | passed | 0 |
+> | Frontend image | passed | 0 |
+>
+> #### Gitleaks Findings
+>
+> | ID | Location | Problem |
+> |---|---|---|
+> | `generic-api-key` | `scripts/dummy_secret_test.env:1` | Possible secret |
+
+When configured, the report can also include Gemini-generated risk explanations and remediation guidance.
 
 ## Repository Layout
 
 ```text
 .github/workflows/    Pull request security gate
 apps/backend/         FastAPI backend and container image
-apps/frontend/        Static portal, Nginx config, and container image
+apps/frontend/        Static portal, Nginx configuration, and container image
 apps/database/        PostgreSQL initialization script
 deploy/               Kubernetes deployment manifest
 scripts/              Local scanner and PR report scripts
