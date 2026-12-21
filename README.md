@@ -2,6 +2,17 @@
 
 A hardened three-tier application consisting of an Nginx frontend, a FastAPI backend, and PostgreSQL. The repository includes Kubernetes manifests and a GitHub Actions pull request security gate that combines Gitleaks, Trivy, Checkov, and a Gemini-powered remediation advisor.
 
+## Table of Contents
+
+- [Architecture](#architecture)
+- [Features](#features)
+- [Backend API](#backend-api)
+- [Build the Container Images](#build-the-container-images)
+- [Run Local Security Scans](#run-local-security-scans)
+- [Deploy to Kubernetes](#deploy-to-kubernetes)
+- [Pull Request Security Gate](#pull-request-security-gate)
+- [Repository Layout](#repository-layout)
+
 ## Architecture
 
 ```text
@@ -22,8 +33,9 @@ PostgreSQL
 |---|---|---|
 | Frontend | Nginx unprivileged image | Serves the order portal and proxies `/api/*` to the backend |
 | Backend | Python 3.12, FastAPI, Uvicorn | Exposes health, metrics, orders, and optional chaos endpoints |
-| Database | PostgreSQL | Stores order records initialized by `apps/database/init.sql` |
-| IaC | Kubernetes manifest | Runs two replicas of the frontend and backend with hardened pod settings |
+| Database | PostgreSQL 16 on a StatefulSet | Stores order records initialized through a `db-init` ConfigMap |
+| IaC | Kubernetes manifest | Provides deployments, services, network policies, storage, and hardened pod settings |
+| Security gate | GitHub Actions | Blocks pull requests after secret, IaC, and image scan failures |
 
 ## Features
 
@@ -35,6 +47,8 @@ PostgreSQL
 - Security headers for the frontend
 - Non-root containers and read-only container filesystems
 - Dropped Linux capabilities and RuntimeDefault seccomp profiles
+- NetworkPolicies restricted by pod labels
+- Persistent PostgreSQL storage through a `1Gi` volume claim
 - Pull request findings posted to GitHub step summaries and PR comments
 
 ## Backend API
@@ -54,6 +68,7 @@ With the frontend proxy in place, the browser uses `/api/orders` for the orders 
 - PowerShell (Windows) or Bash (Linux/macOS)
 - Kubernetes CLI and cluster access for deployment
 - PostgreSQL, or a Kubernetes database deployment, for full application data
+- Trivy CLI for separate local image scanning
 - A Gemini API key only for automated AI remediation comments
 
 ## Build the Container Images
@@ -97,27 +112,34 @@ trivy image --severity HIGH,CRITICAL --ignore-unfixed frontend:local
 
 ## Deploy to Kubernetes
 
-`deploy/k8s-3tier.yaml` defines the frontend and backend deployments, with security contexts, probes, and resource limits. The manifest expects these supporting resources to already exist:
+`deploy/k8s-3tier.yaml` contains the complete application namespace, frontend and backend deployments, PostgreSQL StatefulSet, Services, and NetworkPolicies.
 
-- Namespace `three-tier-app`
-- Services `backend-service` and `postgres-service`
-- Secret `db-credentials` in the `three-tier-app` namespace
-- PostgreSQL database `ordersdb` and database user `appuser`
-
-Example secret creation:
+Before applying the manifest, create the database credentials secret and the `db-init` ConfigMap:
 
 ```bash
 kubectl create namespace three-tier-app
+
 kubectl create secret generic db-credentials \
   --namespace three-tier-app \
   --from-literal=password='replace-with-a-secure-password'
+
+kubectl create configmap db-init \
+  --namespace three-tier-app \
+  --from-file=init.sql=apps/database/init.sql
+
 kubectl apply -f deploy/k8s-3tier.yaml
 kubectl -n three-tier-app get pods
 ```
 
-The database deployment and Kubernetes Services are not included in the manifest. Create or update them before deploying the application.
+The manifest deploys:
 
-The backend reads the database password from `/etc/secrets/db/password`, falling back to the `DB_PASSWORD` environment variable when the mounted secret is unavailable.
+- Two frontend replicas and two backend replicas
+- One PostgreSQL replica with persistent storage
+- `frontend-service`, `backend-service`, and `postgres-service`
+- Pod-level ingress and egress restrictions
+- A backend database password mounted from `db-credentials`
+
+The database initialization script is mounted at `/docker-entrypoint-initdb.d` and runs when the PostgreSQL data volume is first initialized.
 
 ## Pull Request Security Gate
 
@@ -132,7 +154,7 @@ The workflow:
 5. Scans both images for high and critical vulnerabilities, excluding unfixed findings.
 6. Posts or updates one DevSecOps security report comment on the pull request.
 
-The job is configured to block pull requests when Gitleaks, Trivy configuration, image builds, or image scans return failures. The Checkov report is uploaded as a scan result, and scanner findings are also written to the GitHub Actions step summary.
+The job blocks pull requests when Gitleaks, Trivy configuration, Checkov, image builds, or image scans return failures. The workflow skips Checkov checks `CKV_K8S_43` and `CKV_K8S_15`. Scanner findings are written to the GitHub Actions step summary and included in the pull request report.
 
 ### Gemini Remediation Advisor
 
