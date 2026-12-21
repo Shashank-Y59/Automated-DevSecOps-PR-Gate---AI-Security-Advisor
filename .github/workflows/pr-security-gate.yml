@@ -1,0 +1,104 @@
+name: PR Security Gate & AI Advisor
+
+on:
+  pull_request:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+
+jobs:
+  security-gate:
+    runs-on: ubuntu-latest
+    env:
+      IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
+      REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Prepare reports directory
+        run: mkdir -p reports
+
+      - name: 1. Secret Scan (Gitleaks)
+        id: gitleaks
+        continue-on-error: true
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/repo" zricethezav/gitleaks:v8.21.2 \
+            detect --source="/repo" --report-format="json" --report-path="/repo/reports/gitleaks.json" --exit-code 1
+
+      - name: 2a. IaC Misconfiguration Scan (Trivy Config)
+        id: trivy_config
+        continue-on-error: true
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/repo" aquasec/trivy:0.58.1 \
+            config /repo --severity HIGH,CRITICAL --exit-code 1 --format json --output /repo/reports/trivy-config.json
+
+      - name: 2b. Kubernetes Policy Scan (Checkov)
+        id: checkov
+        continue-on-error: true
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/repo" bridgecrew/checkov:3.2.340 \
+            -d /repo/deploy --framework kubernetes --output json --output-file-path /repo/reports
+
+      - name: Build Container Images
+        id: build
+        continue-on-error: true
+        run: |
+          docker build --pull -t backend:pr apps/backend
+          docker build --pull -t frontend:pr apps/frontend
+
+      - name: 3a. Trivy Backend Image Scan
+        id: trivy_backend
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0073e97e23eac54620cfb913e5ce36c25 # v0.30.0
+        with:
+          image-ref: backend:pr
+          format: json
+          output: reports/trivy-backend.json
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: 3b. Trivy Frontend Image Scan
+        id: trivy_frontend
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0073e97e23eac54620cfb913e5ce36c25 # v0.30.0
+        with:
+          image-ref: frontend:pr
+          format: json
+          output: reports/trivy-frontend.json
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: 4. AI Security Advisor (Explains Failures on PR)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          STEP_OUTCOMES: ${{ toJson(steps) }}
+        run: |
+          python3 -m pip install --quiet requests
+          python3 scripts/explain_findings.py
+
+      - name: Enforce Deterministic Security Gate
+        if: always()
+        run: |
+          if [ "${{ steps.gitleaks.outcome }}" != "success" ] || \
+             [ "${{ steps.trivy_config.outcome }}" != "success" ] || \
+             [ "${{ steps.checkov.outcome }}" != "success" ] || \
+             [ "${{ steps.build.outcome }}" != "success" ] || \
+             [ "${{ steps.trivy_backend.outcome }}" != "success" ] || \
+             [ "${{ steps.trivy_frontend.outcome }}" != "success" ]; then
+            echo "Security gate failed. Blocking PR merge."
+            exit 1
+          fi
