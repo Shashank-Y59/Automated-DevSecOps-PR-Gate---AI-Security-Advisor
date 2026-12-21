@@ -100,6 +100,8 @@ def get_safe_snippets(results):
     """Extract code context around non-secret findings, strictly skipping files flagged by Gitleaks."""
     secret_files = {f["file"] for f in results.get("Gitleaks", ("", []))[1]}
     snippets = {}
+    if results.get("Gitleaks", ("",))[0] == "did not run":
+        return snippets  # cannot tell which files are safe to send
 
     def add_file(rel_path, line_no=None):
         if not rel_path or rel_path in secret_files or rel_path in snippets:
