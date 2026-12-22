@@ -34,8 +34,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: backend
-          image: ghcr.io/shashank-y59/three-tier-backend:1.0.0
-          imagePullPolicy: IfNotPresent
+          image: ghcr.io/shashank-y59/automated-devsecops-pr-gate---ai-security-advisor/backend@sha256:19496a976c7edb729a0d21b69b088f7934eaa8661ded12164d92d6031fd3a63a
+          imagePullPolicy: Always
           env:
             - name: DB_HOST
               value: "postgres-service"
@@ -114,8 +114,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: frontend
-          image: ghcr.io/shashank-y59/three-tier-frontend:1.0.0
-          imagePullPolicy: IfNotPresent
+          image: ghcr.io/shashank-y59/automated-devsecops-pr-gate---ai-security-advisor/frontend@sha256:e4a2b65a540aff40c041bf7e3036ed63ad5b1f581fac8630a7ea1cd5fa187765
+          imagePullPolicy: Always
           ports:
             - containerPort: 8080
           securityContext:
@@ -266,8 +266,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: postgres
-          image: postgres:16-alpine
-          imagePullPolicy: IfNotPresent
+          image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          imagePullPolicy: Always
           env:
             - name: POSTGRES_DB
               value: ordersdb

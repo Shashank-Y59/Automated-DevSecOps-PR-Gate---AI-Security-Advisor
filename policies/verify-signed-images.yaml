@@ -1,0 +1,26 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verify-signed-three-tier-images
+spec:
+  validationFailureAction: Enforce
+  background: false
+  webhookTimeoutSeconds: 30
+  rules:
+    - name: check-github-oidc-signature
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - three-tier-app
+      verifyImages:
+        - imageReferences:
+            - "ghcr.io/shashank-y59/*"
+          attestors:
+            - count: 1
+              entries:
+                - keyless:
+                    issuer: "https://githubusercontent.com"
+                    subject: "https://github.com"
