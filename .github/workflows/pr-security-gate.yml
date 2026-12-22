@@ -3,15 +3,18 @@ name: PR Security Gate & AI Advisor
 on:
   pull_request:
     branches: [ main, master ]
+  push:
+    branches: [ main, master ]
 
-permissions:
-  contents: read
-  pull-requests: write
-  security-events: write
+permissions: {}
 
 jobs:
   security-gate:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      security-events: write
     env:
       IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
       REPO: ${{ github.repository }}
@@ -48,6 +51,14 @@ jobs:
             -d /repo/deploy --framework kubernetes --output json --output-file-path /repo/reports \
             --skip-check CKV_K8S_43,CKV_K8S_15
 
+      - name: 2c. Backend SAST Scan (Semgrep)
+        id: semgrep_backend
+        continue-on-error: true
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/repo" semgrep/semgrep:latest \
+            semgrep scan --config p/python --config p/fastapi --config p/owasp-top-ten \
+            --severity ERROR --error --json --output /repo/reports/semgrep-backend.json /repo/apps/backend
+
       - name: Build Container Images
         id: build
         continue-on-error: true
@@ -73,8 +84,20 @@ jobs:
             aquasec/trivy:0.77.0 image frontend:pr \
             --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --format json --output /repo/reports/trivy-frontend.json
 
+      - name: 3c. Generate CycloneDX SBOMs (Trivy)
+        id: sbom
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "${{ github.workspace }}:/repo" \
+            aquasec/trivy:0.77.0 image backend:pr \
+            --format cyclonedx --output /repo/reports/sbom-backend.cdx.json
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "${{ github.workspace }}:/repo" \
+            aquasec/trivy:0.77.0 image frontend:pr \
+            --format cyclonedx --output /repo/reports/sbom-frontend.cdx.json
+
       - name: 4. AI Security Advisor (Explains Failures on PR)
-        if: always()
+        if: always() && github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -89,9 +112,56 @@ jobs:
           if [ "${{ steps.gitleaks.outcome }}" != "success" ] || \
              [ "${{ steps.trivy_config.outcome }}" != "success" ] || \
              [ "${{ steps.checkov.outcome }}" != "success" ] || \
+             [ "${{ steps.semgrep_backend.outcome }}" != "success" ] || \
              [ "${{ steps.build.outcome }}" != "success" ] || \
              [ "${{ steps.trivy_backend.outcome }}" != "success" ] || \
-             [ "${{ steps.trivy_frontend.outcome }}" != "success" ]; then
+             [ "${{ steps.trivy_frontend.outcome }}" != "success" ] || \
+             [ "${{ steps.sbom.outcome }}" != "success" ]; then
             echo "Security gate failed. Blocking PR merge."
             exit 1
           fi
+
+  publish-and-sign:
+    name: Push & Keyless Sign Images (Cosign)
+    needs: security-gate
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build and push images by SHA
+        id: push_images
+        run: |
+          REPO_LOWER="$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
+          BACKEND_IMG="ghcr.io/${REPO_LOWER}/backend:${{ github.sha }}"
+          FRONTEND_IMG="ghcr.io/${REPO_LOWER}/frontend:${{ github.sha }}"
+
+          docker build --pull -t "$BACKEND_IMG" apps/backend
+          docker build --pull -t "$FRONTEND_IMG" apps/frontend
+          docker push "$BACKEND_IMG"
+          docker push "$FRONTEND_IMG"
+
+          echo "backend_ref=$(docker inspect --format='{{index .RepoDigests 0}}' "$BACKEND_IMG")" >> "$GITHUB_OUTPUT"
+          echo "frontend_ref=$(docker inspect --format='{{index .RepoDigests 0}}' "$FRONTEND_IMG")" >> "$GITHUB_OUTPUT"
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@<REPLACE_WITH_40_CHAR_SHA> # v4.1.4
+
+      - name: Sign images by digest with GitHub OIDC
+        env:
+          BACKEND_REF: ${{ steps.push_images.outputs.backend_ref }}
+          FRONTEND_REF: ${{ steps.push_images.outputs.frontend_ref }}
+        run: |
+          cosign sign --yes "$BACKEND_REF"
+          cosign sign --yes "$FRONTEND_REF"
