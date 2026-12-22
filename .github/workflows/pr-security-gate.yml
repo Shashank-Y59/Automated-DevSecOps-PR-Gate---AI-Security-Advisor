@@ -48,8 +48,7 @@ jobs:
         continue-on-error: true
         run: |
           docker run --rm -v "${{ github.workspace }}:/repo" bridgecrew/checkov:3.2.340 \
-            -d /repo/deploy --framework kubernetes --output json --output-file-path /repo/reports \
-            --skip-check CKV_K8S_43,CKV_K8S_15
+            -d /repo/deploy --framework kubernetes --output json --output-file-path /repo/reports 
 
       - name: 2c. Backend SAST Scan (Semgrep)
         id: semgrep_backend
@@ -147,8 +146,8 @@ jobs:
           BACKEND_IMG="ghcr.io/${REPO_LOWER}/backend:${{ github.sha }}"
           FRONTEND_IMG="ghcr.io/${REPO_LOWER}/frontend:${{ github.sha }}"
 
-          docker build --pull -t "$BACKEND_IMG" apps/backend
-          docker build --pull -t "$FRONTEND_IMG" apps/frontend
+          docker build --pull --provenance=false -t "$BACKEND_IMG" apps/backend
+          docker build --pull --provenance=false -t "$FRONTEND_IMG" apps/frontend
           docker push "$BACKEND_IMG"
           docker push "$FRONTEND_IMG"
 
