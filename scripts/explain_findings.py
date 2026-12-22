@@ -16,8 +16,10 @@ SCANS = {
     "Gitleaks": ("gitleaks.json", "gitleaks"),
     "Trivy config": ("trivy-config.json", "trivy_config"),
     "Checkov": ("results_json.json", "checkov"),
+    "Backend SAST": ("semgrep-backend.json", "semgrep_backend"),
     "Backend image": ("trivy-backend.json", "trivy_backend"),
     "Frontend image": ("trivy-frontend.json", "trivy_frontend"),
+    "SBOM": ("sbom-backend.cdx.json", "sbom"),
 }
 
 
@@ -51,6 +53,23 @@ def parse(name, data):
                 "line": (c.get("file_line_range") or [None])[0],
                 "title": f"{c['check_name']} ({c['resource']})",
             })
+    elif name == "Backend SAST":
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+            raise ValueError("not a Semgrep report")
+        for r in data["results"]:
+            extra = r.get("extra") or {}
+            found.append({
+                "id": r["check_id"],
+                "file": str(r.get("path", "")).removeprefix("/repo/"),
+                "line": (r.get("start") or {}).get("line"),
+                "title": extra.get("message", "SAST finding"),
+            })
+    elif name == "SBOM":
+        if not isinstance(data, dict) or data.get("bomFormat") != "CycloneDX":
+            raise ValueError("not a CycloneDX SBOM")
+        frontend_sbom = load_json(REPORTS / "sbom-frontend.cdx.json")
+        if not isinstance(frontend_sbom, dict) or frontend_sbom.get("bomFormat") != "CycloneDX":
+            raise ValueError("missing or invalid frontend CycloneDX SBOM")
     else:
         if not isinstance(data, dict) or "SchemaVersion" not in data:
             raise ValueError("not a Trivy report")
@@ -160,8 +179,6 @@ def explain_with_gemini(results):
         "Do not guess secrets or invent file paths."
     )
 
-    
-
     host = "generativelanguage" + ".googleapis.com"
     url = f"https://{host}/v1beta/models/{MODEL}:generateContent"
     headers = {
@@ -174,9 +191,7 @@ def explain_with_gemini(results):
         "generationConfig": {
             "temperature": 0.2,
             "maxOutputTokens": 4096,
-
         },
-      
     }
 
     try:

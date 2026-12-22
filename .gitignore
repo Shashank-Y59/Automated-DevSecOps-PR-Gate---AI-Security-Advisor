@@ -5,3 +5,4 @@ venv/
 .env
 reports/
 .DS_Store
+scripts/dummy_secret_test.env
